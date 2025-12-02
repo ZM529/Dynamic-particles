@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>沉浸式粒子系统 | 手势交互</title>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        body {
+            overflow: hidden;
+            background: #000;
+            color: #fff;
+        }
+        
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+        }
+        
+        #ui-container {
+            position: fixed;
+            top: 0;
+            right: 0;
+            z-index: 10;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(10px);
+            border-radius: 10px 0 0 10px;
+            max-width: 300px;
+        }
+        
+        .control-group {
+            margin-bottom: 20px;
+        }
+        
+        h2 {
+            font-size: 1.2rem;
+            margin-bottom: 15px;
+            color: #64ffda;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 0.9rem;
+        }
+        
+        input[type="range"] {
+            width: 100%;
+            margin: 10px 0;
+        }
+        
+        button {
+            background: #1a1a2e;
+            color: #fff;
+            border: 1px solid #64ffda;
+            padding: 8px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px 0;
+            width: 100%;
+            transition: all 0.3s;
+        }
+        
+        button:hover {
+            background: #64ffda;
+            color: #000;
+        }
+        
+        button.active {
+            background: #64ffda;
+            color: #000;
+        }
+        
+        #color-picker {
+            width: 100%;
+            height: 40px;
+            border: none;
+            margin: 10px 0;
+            background: transparent;
+        }
+        
+        #drawing-canvas {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid #64ffda;
+            border-radius: 5px;
+            display: none;
+        }
+        
+        #gesture-info {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 15px;
+            border-radius: 5px;
+            font-size: 0.9rem;
+        }
+        
+        #loading {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #1a1a2e;
+            border-top: 5px solid #64ffda;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <div class="spinner"></div>
+    </div>
+    
+    <div id="canvas-container"></div>
+    
+    <div id="ui-container">
+        <div id="ui-header" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
+            <h2 style="margin: 0; color: #64ffda;">控制面板</h2>
+            <span id="toggle-icon" style="font-size: 1.2rem; transition: transform 0.3s;">▼</span>
+        </div>
+        
+        <div id="ui-content" style="overflow: hidden; transition: max-height 0.3s ease-out;">
+            <div class="control-group">
+                <h2>粒子控制</h2>
+                <label for="particle-density">粒子密度: <span id="density-value">5000</span></label>
+                <input type="range" id="particle-density" min="1000" max="20000" value="5000" step="1000">
+                
+                <label for="particle-spread">扩散度: <span id="spread-value">1.0</span></label>
+                <input type="range" id="particle-spread" min="0.1" max="5.0" value="1.0" step="0.1">
+                
+                <label for="particle-color">粒子颜色:</label>
+                <input type="color" id="particle-color" value="#64ffda">
+                
+                <label for="particle-opacity">粒子透明度: <span id="opacity-value">0.6</span></label>
+                <input type="range" id="particle-opacity" min="0.1" max="1.0" value="0.6" step="0.1">
+            </div>
+            
+            <div class="control-group">
+                <h2>粒子模型</h2>
+                <button id="model-nebula" class="active">星云</button>
+                <button id="model-heart">爱心</button>
+                <button id="model-custom">自定义绘制</button>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // UI收缩功能
+        const uiHeader = document.getElementById('ui-header');
+        const uiContent = document.getElementById('ui-content');
+        const toggleIcon = document.getElementById('toggle-icon');
+        let isExpanded = true;
+        
+        // 设置初始高度
+        uiContent.style.maxHeight = uiContent.scrollHeight + 'px';
+        
+        uiHeader.addEventListener('click', () => {
+            isExpanded = !isExpanded;
+            
+            if (isExpanded) {
+                uiContent.style.maxHeight = uiContent.scrollHeight + 'px';
+                toggleIcon.style.transform = 'rotate(0deg)';
+            } else {
+                uiContent.style.maxHeight = '0';
+                toggleIcon.style.transform = 'rotate(-90deg)';
+            }
+        });
+    </script>
+    
+    <canvas id="drawing-canvas" width="300" height="200"></canvas>
+    
+
+
+    <script>
+        // 全局变量
+        let scene, camera, renderer, particles, particleGeometry, particleMaterial;
+        let backgroundParticles, backgroundGeometry, backgroundMaterial;
+        let hands, cameraUtils;
+        let isDrawing = false;
+        let currentModel = 'nebula';
+        let particleCount = 5000; // 粒子数量
+        let particleSpread = 1.0; // 粒子扩散度
+        let particleColor = 0x64ffda; // 粒子颜色
+        let particleOpacity = 0.6; // 粒子透明度
+        let handOpenness = 0.5; // 握拳时的手 openness 值
+        let baseParticlePositions = [];
+        let nebulaAura; // 星云光圈
+        const MIN_SCALE = 0.5; // 最小缩放比例（下限）
+        
+        // 初始化Three.js场景
+        function initScene() {
+            // 创建场景
+            scene = new THREE.Scene();
+            
+            // 创建相机
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.z = 30;
+            
+            // 创建渲染器
+            renderer = new THREE.WebGLRenderer({ 
+                antialias: true, 
+                alpha: true,
+                premultipliedAlpha: false
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setClearColor(0x000000, 0);
+            renderer.autoClear = true;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+            
+            // 创建背景粒子
+            createBackgroundParticles();
+            
+            // 创建主要粒子系统
+            createParticles();
+            
+            // 添加窗口大小调整监听
+            window.addEventListener('resize', onWindowResize);
+            
+            // 开始渲染循环
+            animate();
+        }
+        
+        // 创建背景粒子
+        function createBackgroundParticles() {
+            backgroundGeometry = new THREE.BufferGeometry();
+            const backgroundCount = 10000;
+            
+            const backgroundPositions = new Float32Array(backgroundCount * 3);
+            
+            for (let i = 0; i < backgroundCount * 3; i += 3) {
+                backgroundPositions[i] = (Math.random() - 0.5) * 2000;
+                backgroundPositions[i + 1] = (Math.random() - 0.5) * 2000;
+                backgroundPositions[i + 2] = (Math.random() - 0.5) * 2000;
+            }
+            
+            backgroundGeometry.setAttribute('position', new THREE.BufferAttribute(backgroundPositions, 3));
+            
+            backgroundMaterial = new THREE.PointsMaterial({
+                color: 0x222222,
+                size: 0.5,
+                transparent: true,
+                opacity: 0.2,
+                blending: THREE.NormalBlending,
+                depthWrite: true,
+                depthTest: true
+            });
+            
+            backgroundParticles = new THREE.Points(backgroundGeometry, backgroundMaterial);
+            scene.add(backgroundParticles);
+        }
+        
+        // 创建主要粒子系统
+        function createParticles() {
+            if (particles) scene.remove(particles);
+            if (nebulaAura) scene.remove(nebulaAura);
+            
+            particleGeometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            const colors = new Float32Array(particleCount * 3);
+            const sizes = new Float32Array(particleCount);
+            
+            // 重置基础位置数组
+            baseParticlePositions = [];
+            
+            // 根据当前模型生成粒子位置
+            for (let i = 0; i < particleCount; i++) {
+                let x, y, z;
+                
+                if (currentModel === 'nebula') {
+                    // 星云模型
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    const radius = Math.cbrt(Math.random()) * 15;
+                    
+                    x = radius * Math.sin(phi) * Math.cos(theta);
+                    y = radius * Math.sin(phi) * Math.sin(theta);
+                    z = radius * Math.cos(phi);
+                } 
+                else if (currentModel === 'heart') {
+                    // 爱心模型
+                    const t = Math.random() * Math.PI * 2;
+                    const u = Math.random() * Math.PI * 2;
+                    
+                    const x1 = 16 * Math.pow(Math.sin(t), 3);
+                    const y1 = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                    const z1 = 10 * Math.sin(u);
+                    
+                    x = x1 * 0.3;
+                    y = y1 * 0.3;
+                    z = z1 * 0.3;
+                } else if (currentModel === 'custom') {
+                    // 自定义模型默认位置
+                    x = (Math.random() - 0.5) * 20;
+                    y = (Math.random() - 0.5) * 20;
+                    z = (Math.random() - 0.5) * 20;
+                }
+                
+                // 保存基础位置
+                baseParticlePositions.push({x, y, z});
+                
+                // 计算缩放因子：最小为1.0，放大无上限
+                const scaleFactor = MIN_SCALE + (particleSpread * handOpenness * 5.0); // 放大倍数增加到5倍
+                x *= scaleFactor;
+                y *= scaleFactor;
+                z *= scaleFactor;
+                
+                positions[i * 3] = x;
+                positions[i * 3 + 1] = y;
+                positions[i * 3 + 2] = z;
+                
+                // 设置颜色
+                const color = new THREE.Color(particleColor);
+                color.multiplyScalar(0.8);
+                colors[i * 3] = color.r;
+                colors[i * 3 + 1] = color.g;
+                colors[i * 3 + 2] = color.b;
+                
+                // 设置大小
+                sizes[i] = Math.random() * 0.5 + 0.1;
+            }
+            
+            particleGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            particleGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            particleGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+            
+            particleMaterial = new THREE.PointsMaterial({
+                size: 0.5,
+                transparent: true,
+                opacity: particleOpacity,
+                vertexColors: true,
+                blending: THREE.CustomBlending,
+                blendSrc: THREE.SrcAlphaFactor,
+                blendDst: THREE.OneMinusSrcAlphaFactor,
+                blendEquation: THREE.AddEquation,
+                depthWrite: false,
+                depthTest: true,
+                premultipliedAlpha: false
+            });
+            
+            particles = new THREE.Points(particleGeometry, particleMaterial);
+            scene.add(particles);
+            
+            // 为星云模型添加光圈效果
+            if (currentModel === 'nebula') {
+                createNebulaAura();
+            }
+        }
+        
+        // 创建星云光圈
+        function createNebulaAura() {
+            // 计算光圈大小（比星云略大）
+            const scaleFactor = MIN_SCALE + (particleSpread * handOpenness * 5.0);
+            const auraSize = 18 * scaleFactor; // 比星云半径15稍大
+            
+            // 创建光圈几何体
+            const auraGeometry = new THREE.SphereGeometry(auraSize, 32, 32);
+            
+            // 创建发光材质
+            const color = new THREE.Color(particleColor);
+            const auraMaterial = new THREE.MeshBasicMaterial({
+                color: color,
+                transparent: true,
+                opacity: 0.3, // 半透明效果
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                wireframe: false
+            });
+            
+            nebulaAura = new THREE.Mesh(auraGeometry, auraMaterial);
+            scene.add(nebulaAura);
+        }
+        
+        // 初始化MediaPipe Hands
+        function initHands() {
+            hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+            });
+            
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+            
+            hands.onResults(onHandsResults);
+            
+            // 获取摄像头
+            const videoElement = document.createElement('video');
+            videoElement.style.display = 'none';
+            document.body.appendChild(videoElement);
+            
+            cameraUtils = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({ image: videoElement });
+                },
+                width: 640,
+                height: 480
+            });
+            
+            cameraUtils.start();
+        }
+        
+        // 处理手部识别结果
+        function onHandsResults(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                return;
+            }
+            
+            const landmarks = results.multiHandLandmarks[0];
+            if (landmarks.length < 21) {
+                return;
+            }
+
+            // 计算每个手指的弯曲角度
+            const fingerJoints = [
+                [1, 2, 3, 4],    // 拇指
+                [5, 6, 7, 8],    // 食指
+                [9, 10, 11, 12], // 中指
+                [13, 14, 15, 16],// 无名指
+                [17, 18, 19, 20] // 小指
+            ];
+
+            let fingerBendDegrees = [];
+            for (let [base, j1, j2, tip] of fingerJoints) {
+                const v1 = { x: landmarks[j1].x - landmarks[base].x, y: landmarks[j1].y - landmarks[base].y, z: landmarks[j1].z - landmarks[base].z };
+                const v2 = { x: landmarks[tip].x - landmarks[j2].x, y: landmarks[tip].y - landmarks[j2].y, z: landmarks[tip].z - landmarks[j2].z };
+                const dot = v1.x*v2.x + v1.y*v2.y + v1.z*v2.z;
+                const mag1 = Math.sqrt(v1.x*v1.x + v1.y*v1.y + v1.z*v1.z);
+                const mag2 = Math.sqrt(v2.x*v2.x + v2.y*v2.y + v2.z*v2.z);
+                const angle = Math.acos(Math.max(-1, Math.min(1, dot/(mag1*mag2)))) * (180/Math.PI);
+                fingerBendDegrees.push(angle);
+            }
+
+            // 计算握拳程度
+            const fistDegree = fingerBendDegrees.reduce((sum, deg) => sum + deg, 0) / 5;
+            // 转换为张开度：1=完全张开，0=完全握拳
+            handOpenness = Math.max(0, Math.min(1, 1 - (fistDegree / 140)));
+            
+            // 更新粒子扩散度
+            particleSpread = parseFloat(document.getElementById('particle-spread').value);
+            updateParticles();
+        }
+        
+        // 更新粒子位置（修改为无限放大）
+        function updateParticles() {
+            if (!particles || !particleGeometry.attributes.position || baseParticlePositions.length === 0) return;
+            
+            const positions = particleGeometry.attributes.position.array;
+            // 计算缩放因子：最小为1.0，放大无上限
+            const scaleFactor = MIN_SCALE + (particleSpread * handOpenness * 5.0); // 放大倍数增加到5倍
+            
+            for (let i = 0; i < particleCount; i++) {
+                if (i >= baseParticlePositions.length) break;
+                
+                const basePos = baseParticlePositions[i];
+                
+                // 应用缩放因子：最小为1.0，放大无上限
+                positions[i * 3] = basePos.x * scaleFactor;
+                positions[i * 3 + 1] = basePos.y * scaleFactor;
+                positions[i * 3 + 2] = basePos.z * scaleFactor;
+                
+                // 添加轻微的随机运动（随张开度增加）
+                const jitter = handOpenness * 0.05;
+                positions[i * 3] += (Math.random() - 0.5) * jitter;
+                positions[i * 3 + 1] += (Math.random() - 0.5) * jitter;
+                positions[i * 3 + 2] += (Math.random() - 0.5) * jitter;
+            }
+            
+            particleGeometry.attributes.position.needsUpdate = true;
+            
+            // 更新星云光圈大小
+            if (nebulaAura && currentModel === 'nebula') {
+                const auraSize = 18 * scaleFactor;
+                nebulaAura.scale.set(auraSize / 18, auraSize / 18, auraSize / 18);
+                
+                // 根据手的张开度调整光圈透明度
+                nebulaAura.material.opacity = 0.2 + (handOpenness * 0.3);
+                nebulaAura.material.needsUpdate = true;
+            }
+        }
+        
+        // 更新粒子透明度
+        function updateParticleOpacity(value) {
+            particleOpacity = value;
+            if (particleMaterial) {
+                particleMaterial.opacity = particleOpacity;
+                particleMaterial.needsUpdate = true;
+            }
+            if (backgroundMaterial) {
+                backgroundMaterial.opacity = particleOpacity * 0.3;
+                backgroundMaterial.needsUpdate = true;
+            }
+        }
+        
+        // 初始化自定义绘制功能
+        function initDrawing() {
+            const canvas = document.getElementById('drawing-canvas');
+            const ctx = canvas.getContext('2d');
+            let isMouseDown = false;
+            
+            canvas.addEventListener('mousedown', (e) => {
+                isMouseDown = true;
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+            });
+            
+            canvas.addEventListener('mousemove', (e) => {
+                if (isMouseDown) {
+                    const rect = canvas.getBoundingClientRect();
+                    const x = e.clientX - rect.left;
+                    const y = e.clientY - rect.top;
+                    ctx.lineTo(x, y);
+                    ctx.strokeStyle = '#64ffda';
+                    ctx.lineWidth = 5;
+                    ctx.stroke();
+                }
+            });
+            
+            canvas.addEventListener('mouseup', () => {
+                isMouseDown = false;
+                createCustomParticles();
+            });
+            
+            canvas.addEventListener('mouseleave', () => {
+                isMouseDown = false;
+            });
+        }
+        
+        // 根据绘制创建自定义粒子
+        function createCustomParticles() {
+            const canvas = document.getElementById('drawing-canvas');
+            const ctx = canvas.getContext('2d');
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const data = imageData.data;
+            
+            if (particles) scene.remove(particles);
+            
+            particleGeometry = new THREE.BufferGeometry();
+            const positions = [];
+            const colors = [];
+            const sizes = [];
+            
+            // 重置基础位置数组
+            baseParticlePositions = [];
+            
+            // 从画布中提取绘制的像素
+            let count = 0;
+            for (let y = 0; y < canvas.height; y += 3) {
+                for (let x = 0; x < canvas.width; x += 3) {
+                    const index = (y * canvas.width + x) * 4;
+                    if (data[index + 3] > 128) {
+                        const px = (x - canvas.width/2) * 0.05;
+                        const py = -(y - canvas.height/2) * 0.05;
+                        const pz = (Math.random() - 0.5) * 2;
+                        
+                        // 保存基础位置
+                        baseParticlePositions.push({x: px, y: py, z: pz});
+                        
+                        // 应用当前缩放
+                        const scaleFactor = MIN_SCALE + (particleSpread * handOpenness * 5.0);
+                        positions.push(px * scaleFactor, py * scaleFactor, pz * scaleFactor);
+                        
+                        // 设置颜色
+                        const color = new THREE.Color(particleColor);
+                        color.multiplyScalar(0.8);
+                        colors.push(color.r, color.g, color.b);
+                        
+                        sizes.push(Math.random() * 0.5 + 0.2);
+                        count++;
+                    }
+                }
+            }
+            
+            // 如果没有绘制内容，使用默认位置
+            if (count === 0) {
+                for (let i = 0; i < particleCount; i++) {
+                    const x = (Math.random() - 0.5) * 20;
+                    const y = (Math.random() - 0.5) * 20;
+                    const z = (Math.random() - 0.5) * 20;
+                    
+                    baseParticlePositions.push({x, y, z});
+                    
+                    const scaleFactor = MIN_SCALE + (particleSpread * handOpenness * 5.0);
+                    positions.push(x * scaleFactor, y * scaleFactor, z * scaleFactor);
+                    
+                    const color = new THREE.Color(particleColor);
+                    color.multiplyScalar(0.8);
+                    colors.push(color.r, color.g, color.b);
+                    
+                    sizes.push(Math.random() * 0.5 + 0.1);
+                }
+            }
+            
+            particleGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            particleGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            particleGeometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+            
+            particleMaterial = new THREE.PointsMaterial({
+                size: 0.5,
+                transparent: true,
+                opacity: particleOpacity,
+                vertexColors: true,
+                blending: THREE.CustomBlending,
+                blendSrc: THREE.SrcAlphaFactor,
+                blendDst: THREE.OneMinusSrcAlphaFactor,
+                blendEquation: THREE.AddEquation,
+                depthWrite: false,
+                depthTest: true,
+                premultipliedAlpha: false
+            });
+            
+            particles = new THREE.Points(particleGeometry, particleMaterial);
+            scene.add(particles);
+            
+            // 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        
+        // 窗口大小调整处理
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // 动画循环
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // 旋转粒子系统
+            if (particles) {
+                particles.rotation.x += 0.001;
+                particles.rotation.y += 0.002;
+            }
+            
+            if (backgroundParticles) {
+                backgroundParticles.rotation.x += 0.0001;
+                backgroundParticles.rotation.y += 0.0001;
+            }
+            
+            renderer.render(scene, camera);
+        }
+        
+        // 初始化UI事件监听
+        function initUI() {
+            // 粒子密度控制
+            const densitySlider = document.getElementById('particle-density');
+            densitySlider.addEventListener('input', (e) => {
+                particleCount = parseInt(e.target.value);
+                document.getElementById('density-value').textContent = particleCount;
+                createParticles();
+            });
+            
+            // 粒子扩散度控制（增加最大值到5.0）
+            const spreadSlider = document.getElementById('particle-spread');
+            spreadSlider.addEventListener('input', (e) => {
+                particleSpread = parseFloat(e.target.value);
+                document.getElementById('spread-value').textContent = particleSpread.toFixed(1);
+                updateParticles();
+            });
+            
+            // 颜色选择器
+            const colorPicker = document.getElementById('particle-color');
+            colorPicker.addEventListener('input', (e) => {
+                particleColor = new THREE.Color(e.target.value);
+                createParticles();
+            });
+            
+            // 粒子透明度控制
+            const opacitySlider = document.getElementById('particle-opacity');
+            opacitySlider.addEventListener('input', (e) => {
+                const value = parseFloat(e.target.value);
+                document.getElementById('opacity-value').textContent = value.toFixed(1);
+                updateParticleOpacity(value);
+            });
+            
+            // 模型选择按钮
+            document.getElementById('model-nebula').addEventListener('click', () => {
+                currentModel = 'nebula';
+                document.querySelectorAll('button').forEach(btn => btn.classList.remove('active'));
+                document.getElementById('model-nebula').classList.add('active');
+                document.getElementById('drawing-canvas').style.display = 'none';
+                createParticles();
+            });
+            
+            document.getElementById('model-heart').addEventListener('click', () => {
+                currentModel = 'heart';
+                document.querySelectorAll('button').forEach(btn => btn.classList.remove('active'));
+                document.getElementById('model-heart').classList.add('active');
+                document.getElementById('drawing-canvas').style.display = 'none';
+                createParticles();
+            });
+            
+            document.getElementById('model-custom').addEventListener('click', () => {
+                currentModel = 'custom';
+                document.querySelectorAll('button').forEach(btn => btn.classList.remove('active'));
+                document.getElementById('model-custom').classList.add('active');
+                document.getElementById('drawing-canvas').style.display = 'block';
+                createParticles();
+            });
+        }
+        
+        // 初始化应用
+        async function init() {
+            try {
+                initScene();
+                await initHands();
+                initUI();
+                initDrawing();
+                
+                // 隐藏加载界面
+                setTimeout(() => {
+                    document.getElementById('loading').style.display = 'none';
+                }, 1000);
+            } catch (error) {
+                console.error('初始化失败:', error);
+                document.getElementById('loading').innerHTML = '<h2>加载失败，请刷新页面</h2>';
+            }
+        }
+        
+        // 启动应用
+        window.addEventListener('load', init);
+    </script>
+</body>
+</html>
